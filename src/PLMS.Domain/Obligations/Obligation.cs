@@ -11,7 +11,9 @@ public readonly record struct ObligationId
     public Guid Value { get; }
 
     public static Result<ObligationId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(ObligationId), static id => new ObligationId(id));
+        value == Guid.Empty
+            ? Result<ObligationId>.Failure(Guard.EmptyKey(nameof(ObligationId)))
+            : Result<ObligationId>.Success(new ObligationId(value));
 
     public static ObligationId New() => new(Guid.CreateVersion7());
 }

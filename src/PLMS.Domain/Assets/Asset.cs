@@ -10,7 +10,9 @@ public readonly record struct AssetId
     public Guid Value { get; }
 
     public static Result<AssetId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(AssetId), static id => new AssetId(id));
+        value == Guid.Empty
+            ? Result<AssetId>.Failure(Guard.EmptyKey(nameof(AssetId)))
+            : Result<AssetId>.Success(new AssetId(value));
 
     public static AssetId New() => new(Guid.CreateVersion7());
 }

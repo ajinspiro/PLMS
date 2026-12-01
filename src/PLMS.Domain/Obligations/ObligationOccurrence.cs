@@ -10,7 +10,9 @@ public readonly record struct ObligationOccurrenceId
     public Guid Value { get; }
 
     public static Result<ObligationOccurrenceId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(ObligationOccurrenceId), static id => new ObligationOccurrenceId(id));
+        value == Guid.Empty
+            ? Result<ObligationOccurrenceId>.Failure(Guard.EmptyKey(nameof(ObligationOccurrenceId)))
+            : Result<ObligationOccurrenceId>.Success(new ObligationOccurrenceId(value));
 
     public static ObligationOccurrenceId New() => new(Guid.CreateVersion7());
 }

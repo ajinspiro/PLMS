@@ -10,7 +10,9 @@ public readonly record struct AttachmentId
     public Guid Value { get; }
 
     public static Result<AttachmentId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(AttachmentId), static id => new AttachmentId(id));
+        value == Guid.Empty
+            ? Result<AttachmentId>.Failure(Guard.EmptyKey(nameof(AttachmentId)))
+            : Result<AttachmentId>.Success(new AttachmentId(value));
 
     public static AttachmentId New() => new(Guid.CreateVersion7());
 }

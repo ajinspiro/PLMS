@@ -14,7 +14,9 @@ public readonly record struct ReminderId
     public Guid Value { get; }
 
     public static Result<ReminderId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(ReminderId), static id => new ReminderId(id));
+        value == Guid.Empty
+            ? Result<ReminderId>.Failure(Guard.EmptyKey(nameof(ReminderId)))
+            : Result<ReminderId>.Success(new ReminderId(value));
 
     public static ReminderId New() => new(Guid.CreateVersion7());
 }

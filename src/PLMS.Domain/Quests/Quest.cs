@@ -10,7 +10,9 @@ public readonly record struct QuestId
     public Guid Value { get; }
 
     public static Result<QuestId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(QuestId), static id => new QuestId(id));
+        value == Guid.Empty
+            ? Result<QuestId>.Failure(Guard.EmptyKey(nameof(QuestId)))
+            : Result<QuestId>.Success(new QuestId(value));
 
     public static QuestId New() => new(Guid.CreateVersion7());
 }

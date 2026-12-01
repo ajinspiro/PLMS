@@ -10,7 +10,9 @@ public readonly record struct UsageReadingId
     public Guid Value { get; }
 
     public static Result<UsageReadingId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(UsageReadingId), static id => new UsageReadingId(id));
+        value == Guid.Empty
+            ? Result<UsageReadingId>.Failure(Guard.EmptyKey(nameof(UsageReadingId)))
+            : Result<UsageReadingId>.Success(new UsageReadingId(value));
 
     public static UsageReadingId New() => new(Guid.CreateVersion7());
 }

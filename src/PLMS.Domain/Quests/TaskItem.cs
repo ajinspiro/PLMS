@@ -10,7 +10,9 @@ public readonly record struct TaskItemId
     public Guid Value { get; }
 
     public static Result<TaskItemId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(TaskItemId), static id => new TaskItemId(id));
+        value == Guid.Empty
+            ? Result<TaskItemId>.Failure(Guard.EmptyKey(nameof(TaskItemId)))
+            : Result<TaskItemId>.Success(new TaskItemId(value));
 
     public static TaskItemId New() => new(Guid.CreateVersion7());
 }

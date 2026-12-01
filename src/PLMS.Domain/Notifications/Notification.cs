@@ -13,7 +13,9 @@ public readonly record struct NotificationId
     public Guid Value { get; }
 
     public static Result<NotificationId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(NotificationId), static id => new NotificationId(id));
+        value == Guid.Empty
+            ? Result<NotificationId>.Failure(Guard.EmptyKey(nameof(NotificationId)))
+            : Result<NotificationId>.Success(new NotificationId(value));
 
     public static NotificationId New() => new(Guid.CreateVersion7());
 }

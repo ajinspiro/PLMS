@@ -11,7 +11,9 @@ public readonly record struct ProgressEntryId
     public Guid Value { get; }
 
     public static Result<ProgressEntryId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(ProgressEntryId), static id => new ProgressEntryId(id));
+        value == Guid.Empty
+            ? Result<ProgressEntryId>.Failure(Guard.EmptyKey(nameof(ProgressEntryId)))
+            : Result<ProgressEntryId>.Success(new ProgressEntryId(value));
 
     public static ProgressEntryId New() => new(Guid.CreateVersion7());
 }

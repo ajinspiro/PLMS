@@ -9,7 +9,9 @@ public readonly record struct TelegramLinkRequestId
     public Guid Value { get; }
 
     public static Result<TelegramLinkRequestId> Create(Guid value) =>
-        EntityKeyFactory.Create(value, nameof(TelegramLinkRequestId), static id => new TelegramLinkRequestId(id));
+        value == Guid.Empty
+            ? Result<TelegramLinkRequestId>.Failure(Guard.EmptyKey(nameof(TelegramLinkRequestId)))
+            : Result<TelegramLinkRequestId>.Success(new TelegramLinkRequestId(value));
 
     public static TelegramLinkRequestId New() => new(Guid.CreateVersion7());
 }
