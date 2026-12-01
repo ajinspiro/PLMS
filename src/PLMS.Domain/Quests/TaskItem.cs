@@ -12,9 +12,9 @@ public enum TaskItemStatus
 /// A discrete action. It is named TaskItem to avoid a clash with System.Threading.Tasks.Task.
 /// It belongs to at most one Quest and has no link to an Obligation.
 /// </summary>
-public sealed class TaskItem : OwnedEntity
+public sealed class TaskItem : OwnedEntity<TaskItemId>
 {
-    private TaskItem(Guid id, Guid ownerId, string title, string? notes, Guid? questId, DateTimeOffset createdAt)
+    private TaskItem(TaskItemId id, UserId ownerId, string title, string? notes, QuestId? questId, DateTimeOffset createdAt)
         : base(id, ownerId)
     {
         Title = title;
@@ -27,7 +27,7 @@ public sealed class TaskItem : OwnedEntity
 
     public string? Notes { get; }
 
-    public Guid? QuestId { get; private set; }
+    public QuestId? QuestId { get; private set; }
 
     public TaskItemStatus Status { get; private set; } = TaskItemStatus.Open;
 
@@ -35,39 +35,62 @@ public sealed class TaskItem : OwnedEntity
 
     public DateTimeOffset? CompletedAt { get; private set; }
 
-    public static TaskItem Create(
-        Guid ownerId,
-        string title,
+    public static Result<TaskItem> Create(
+        UserId ownerId,
+        string? title,
         string? notes,
         Quest? quest,
         DateTimeOffset now)
     {
-        if (quest is not null)
+        if (!Guard.IsValid(ownerId))
         {
-            Guard.SameOwner(ownerId, quest.OwnerId, "The Quest");
+            return Result<TaskItem>.Failure(Guard.EmptyKey(nameof(ownerId)));
         }
 
-        return new TaskItem(Guid.CreateVersion7(), ownerId, Guard.NotBlank(title, nameof(title)), notes, quest?.Id, now);
+        if (quest is not null)
+        {
+            if (!Guard.SameOwner(ownerId, quest.OwnerId))
+            {
+                return Result<TaskItem>.Failure(Guard.OwnerMismatch("The Quest"));
+            }
+        }
+
+        if (!Guard.TryNotBlank(title, out var normalizedTitle))
+        {
+            return Result<TaskItem>.Failure(Guard.Blank(nameof(title)));
+        }
+
+        return Result<TaskItem>.Success(new TaskItem(TaskItemId.New(), ownerId, normalizedTitle, notes, quest?.Id, now));
     }
 
-    public void AssignToQuest(Quest quest)
+    public Result<Unit> AssignToQuest(Quest? quest)
     {
-        ArgumentNullException.ThrowIfNull(quest);
-        Guard.SameOwner(OwnerId, quest.OwnerId, "The Quest");
+        if (quest is null)
+        {
+            return Result<Unit>.Failure(Guard.Rule("quest.missing", "A Quest is required."));
+        }
+
+        if (!Guard.SameOwner(OwnerId, quest.OwnerId))
+        {
+            return Result<Unit>.Failure(Guard.OwnerMismatch("The Quest"));
+        }
+
         QuestId = quest.Id;
+        return Result<Unit>.Success(new Unit());
     }
 
     public void RemoveFromQuest() => QuestId = null;
 
     /// <summary>A completed Task stays completed.</summary>
-    public void Complete(DateTimeOffset now)
+    public Result<Unit> Complete(DateTimeOffset now)
     {
         if (Status == TaskItemStatus.Completed)
         {
-            throw new DomainException("The Task is already completed.");
+            return Result<Unit>.Failure(Guard.Rule("task.already_completed", "The Task is already completed."));
         }
 
         Status = TaskItemStatus.Completed;
         CompletedAt = now;
+        return Result<Unit>.Success(new Unit());
     }
 }

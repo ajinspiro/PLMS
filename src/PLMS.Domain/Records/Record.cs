@@ -7,28 +7,28 @@ namespace PLMS.Domain.Records;
 
 /// <summary>Optional context. A Record never depends on the state of a referenced entity.</summary>
 public sealed record RecordReferences(
-    Guid? AssetId = null,
-    Guid? QuestId = null,
-    Guid? ObligationId = null,
-    Guid? OccurrenceId = null);
+    AssetId? AssetId = null,
+    QuestId? QuestId = null,
+    ObligationId? ObligationId = null,
+    ObligationOccurrenceId? OccurrenceId = null);
 
 /// <summary>
 /// A historical account of an event. A Record has no mutators.
 /// A correction is a new Record that holds the full corrected details.
 /// </summary>
-public sealed class Record : OwnedEntity
+public sealed class Record : OwnedEntity<RecordId>
 {
     private readonly List<Attachment> _attachments;
 
     private Record(
-        Guid id,
-        Guid ownerId,
+        RecordId id,
+        UserId ownerId,
         string type,
         string title,
         DateOnly occurredOn,
         IReadOnlyDictionary<string, JsonElement> details,
         RecordReferences references,
-        Guid? correctsRecordId,
+        RecordId? correctsRecordId,
         List<Attachment> attachments,
         DateTimeOffset recordedAt) : base(id, ownerId)
     {
@@ -55,69 +55,107 @@ public sealed class Record : OwnedEntity
 
     public RecordReferences References { get; }
 
-    public Guid? CorrectsRecordId { get; }
+    public RecordId? CorrectsRecordId { get; }
 
     public IReadOnlyList<Attachment> Attachments => _attachments;
 
     public DateTimeOffset RecordedAt { get; }
 
-    public static Record Create(
-        Guid ownerId,
-        string type,
-        string title,
+    public static Result<Record> Create(
+        UserId ownerId,
+        string? type,
+        string? title,
         DateOnly occurredOn,
-        IReadOnlyDictionary<string, JsonElement> details,
-        RecordReferences references,
-        IEnumerable<Attachment> attachments,
+        IReadOnlyDictionary<string, JsonElement>? details,
+        RecordReferences? references,
+        IEnumerable<Attachment>? attachments,
         DateTimeOffset now) =>
         Build(ownerId, type, title, occurredOn, details, references, null, attachments, now);
 
     /// <summary>The original Record stays unchanged. The correction holds the full corrected details.</summary>
-    public static Record CreateCorrection(
-        Record original,
-        string type,
-        string title,
+    public static Result<Record> CreateCorrection(
+        Record? original,
+        string? type,
+        string? title,
         DateOnly occurredOn,
-        IReadOnlyDictionary<string, JsonElement> details,
-        RecordReferences references,
-        IEnumerable<Attachment> attachments,
+        IReadOnlyDictionary<string, JsonElement>? details,
+        RecordReferences? references,
+        IEnumerable<Attachment>? attachments,
         DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(original);
+        if (original is null)
+        {
+            return Result<Record>.Failure(Guard.Rule("record.original_missing", "The original Record is required."));
+        }
+
         return Build(original.OwnerId, type, title, occurredOn, details, references, original.Id, attachments, now);
     }
 
-    private static Record Build(
-        Guid ownerId,
-        string type,
-        string title,
+    private static Result<Record> Build(
+        UserId ownerId,
+        string? type,
+        string? title,
         DateOnly occurredOn,
-        IReadOnlyDictionary<string, JsonElement> details,
-        RecordReferences references,
-        Guid? correctsRecordId,
-        IEnumerable<Attachment> attachments,
+        IReadOnlyDictionary<string, JsonElement>? details,
+        RecordReferences? references,
+        RecordId? correctsRecordId,
+        IEnumerable<Attachment>? attachments,
         DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(details);
-        ArgumentNullException.ThrowIfNull(references);
-        ArgumentNullException.ThrowIfNull(attachments);
+        if (!Guard.IsValid(ownerId))
+        {
+            return Result<Record>.Failure(Guard.EmptyKey(nameof(ownerId)));
+        }
+
+        if (details is null)
+        {
+            return Result<Record>.Failure(Guard.Rule("record.details_missing", "Record details are required."));
+        }
+
+        if (references is null)
+        {
+            return Result<Record>.Failure(Guard.Rule("record.references_missing", "Record references are required."));
+        }
+
+        if (attachments is null)
+        {
+            return Result<Record>.Failure(Guard.Rule("record.attachments_missing", "Record attachments are required."));
+        }
+
+        if (!Guard.TryNotBlank(type, out var normalizedType))
+        {
+            return Result<Record>.Failure(Guard.Blank(nameof(type)));
+        }
+
+        if (!Guard.TryNotBlank(title, out var normalizedTitle))
+        {
+            return Result<Record>.Failure(Guard.Blank(nameof(title)));
+        }
 
         var attachmentList = attachments.ToList();
         foreach (var attachment in attachmentList)
         {
-            Guard.SameOwner(ownerId, attachment.OwnerId, "The attachment");
+            if (attachment is null)
+            {
+                return Result<Record>.Failure(Guard.Rule("attachment.missing", "An attachment is required."));
+            }
+
+            if (!Guard.SameOwner(ownerId, attachment.OwnerId))
+            {
+                return Result<Record>.Failure(Guard.OwnerMismatch("The attachment"));
+            }
         }
 
-        return new Record(
-            Guid.CreateVersion7(),
+        return Result<Record>.Success(new Record(
+            RecordId.New(),
             ownerId,
-            Guard.NotBlank(type, nameof(type)),
-            Guard.NotBlank(title, nameof(title)),
+            normalizedType,
+            normalizedTitle,
             occurredOn,
             new ReadOnlyDictionary<string, JsonElement>(new Dictionary<string, JsonElement>(details)),
             references,
             correctsRecordId,
             attachmentList,
-            now);
+            now));
     }
 }

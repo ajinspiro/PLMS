@@ -3,9 +3,9 @@ using PLMS.Domain.Common;
 namespace PLMS.Domain.Attachments;
 
 /// <summary>Metadata for a stored file. The storage mechanism is not decided, so the key is opaque.</summary>
-public sealed class Attachment : OwnedEntity
+public sealed class Attachment : OwnedEntity<AttachmentId>
 {
-    private Attachment(Guid id, Guid ownerId, string fileName, string contentType, long sizeBytes, string storageKey)
+    private Attachment(AttachmentId id, UserId ownerId, string fileName, string contentType, long sizeBytes, string storageKey)
         : base(id, ownerId)
     {
         FileName = fileName;
@@ -22,24 +22,45 @@ public sealed class Attachment : OwnedEntity
 
     public string StorageKey { get; }
 
-    public static Attachment Create(
-        Guid ownerId,
-        string fileName,
-        string contentType,
+    public static Result<Attachment> Create(
+        UserId ownerId,
+        string? fileName,
+        string? contentType,
         long sizeBytes,
-        string storageKey)
+        string? storageKey)
     {
-        if (sizeBytes < 0)
+        if (!Guard.IsValid(ownerId))
         {
-            throw new DomainException("An attachment size must not be negative.");
+            return Result<Attachment>.Failure(Guard.EmptyKey(nameof(ownerId)));
         }
 
-        return new Attachment(
-            Guid.CreateVersion7(),
+        if (sizeBytes < 0)
+        {
+            return Result<Attachment>.Failure(
+                Guard.Rule("attachment.negative_size", "An attachment size must not be negative."));
+        }
+
+        if (!Guard.TryNotBlank(fileName, out var normalizedFileName))
+        {
+            return Result<Attachment>.Failure(Guard.Blank(nameof(fileName)));
+        }
+
+        if (!Guard.TryNotBlank(contentType, out var normalizedContentType))
+        {
+            return Result<Attachment>.Failure(Guard.Blank(nameof(contentType)));
+        }
+
+        if (!Guard.TryNotBlank(storageKey, out var normalizedStorageKey))
+        {
+            return Result<Attachment>.Failure(Guard.Blank(nameof(storageKey)));
+        }
+
+        return Result<Attachment>.Success(new Attachment(
+            AttachmentId.New(),
             ownerId,
-            Guard.NotBlank(fileName, nameof(fileName)),
-            Guard.NotBlank(contentType, nameof(contentType)),
+            normalizedFileName,
+            normalizedContentType,
             sizeBytes,
-            Guard.NotBlank(storageKey, nameof(storageKey)));
+            normalizedStorageKey));
     }
 }

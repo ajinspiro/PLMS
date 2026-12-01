@@ -13,12 +13,12 @@ public enum OccurrenceStatus
     Cancelled,
 }
 
-public sealed class ObligationOccurrence : OwnedEntity
+public sealed class ObligationOccurrence : OwnedEntity<ObligationOccurrenceId>
 {
     internal ObligationOccurrence(
-        Guid id,
-        Guid ownerId,
-        Guid obligationId,
+        ObligationOccurrenceId id,
+        UserId ownerId,
+        ObligationId obligationId,
         DateOnly? dueDate,
         decimal? usageThreshold,
         DateTimeOffset createdAt) : base(id, ownerId)
@@ -29,7 +29,7 @@ public sealed class ObligationOccurrence : OwnedEntity
         CreatedAt = createdAt;
     }
 
-    public Guid ObligationId { get; }
+    public ObligationId ObligationId { get; }
 
     public DateOnly? DueDate { get; private set; }
 
@@ -47,66 +47,82 @@ public sealed class ObligationOccurrence : OwnedEntity
 
     public bool IsOpen => Status is OccurrenceStatus.Scheduled or OccurrenceStatus.Due or OccurrenceStatus.Overdue;
 
-    internal void MarkDue()
+    internal Result<Unit> MarkDue()
     {
         if (Status != OccurrenceStatus.Scheduled)
         {
-            throw new DomainException($"A {Status} Occurrence cannot become Due.");
+            return Result<Unit>.Failure(
+                Guard.Rule("occurrence.invalid_transition", $"A {Status} Occurrence cannot become Due."));
         }
 
         Status = OccurrenceStatus.Due;
+        return Result<Unit>.Success(new Unit());
     }
 
     // Open: the rule that makes a Due Occurrence Overdue is not decided.
-    internal void MarkOverdue()
+    internal Result<Unit> MarkOverdue()
     {
         if (Status != OccurrenceStatus.Due)
         {
-            throw new DomainException("Only a Due Occurrence can become Overdue.");
+            return Result<Unit>.Failure(
+                Guard.Rule("occurrence.invalid_transition", "Only a Due Occurrence can become Overdue."));
         }
 
         Status = OccurrenceStatus.Overdue;
+        return Result<Unit>.Success(new Unit());
     }
 
-    internal void Complete(DateOnly completedOn, decimal? reading, DateTimeOffset now)
+    internal Result<Unit> Complete(DateOnly completedOn, decimal? reading, DateTimeOffset now)
     {
-        RequireOpen();
+        if (Status is not (OccurrenceStatus.Scheduled or OccurrenceStatus.Due or OccurrenceStatus.Overdue))
+        {
+            return Result<Unit>.Failure(
+                Guard.Rule("occurrence.closed", $"A {Status} Occurrence is already closed."));
+        }
+
         Status = OccurrenceStatus.Completed;
         CompletedOn = completedOn;
         CompletionReading = reading;
         ClosedAt = now;
+        return Result<Unit>.Success(new Unit());
     }
 
-    internal void Skip(DateTimeOffset now)
+    internal Result<Unit> Skip(DateTimeOffset now)
     {
-        RequireOpen();
+        if (Status is not (OccurrenceStatus.Scheduled or OccurrenceStatus.Due or OccurrenceStatus.Overdue))
+        {
+            return Result<Unit>.Failure(
+                Guard.Rule("occurrence.closed", $"A {Status} Occurrence is already closed."));
+        }
+
         Status = OccurrenceStatus.Skipped;
         ClosedAt = now;
+        return Result<Unit>.Success(new Unit());
     }
 
     /// <summary>Discards an open Occurrence. The Occurrence is kept with a cancelled status.</summary>
-    internal void Cancel(DateTimeOffset now)
+    internal Result<Unit> Cancel(DateTimeOffset now)
     {
-        RequireOpen();
+        if (Status is not (OccurrenceStatus.Scheduled or OccurrenceStatus.Due or OccurrenceStatus.Overdue))
+        {
+            return Result<Unit>.Failure(
+                Guard.Rule("occurrence.closed", $"A {Status} Occurrence is already closed."));
+        }
+
         Status = OccurrenceStatus.Cancelled;
         ClosedAt = now;
+        return Result<Unit>.Success(new Unit());
     }
 
-    internal void Reschedule(DateOnly newDueDate)
+    internal Result<Unit> Reschedule(DateOnly newDueDate)
     {
         if (Status != OccurrenceStatus.Scheduled || DueDate is null)
         {
-            throw new DomainException("Only a scheduled, date-based Occurrence can be rescheduled.");
+            return Result<Unit>.Failure(
+                Guard.Rule("occurrence.not_reschedulable", "Only a scheduled, date-based Occurrence can be rescheduled."));
         }
 
         DueDate = newDueDate;
-    }
-
-    private void RequireOpen()
-    {
-        if (!IsOpen)
-        {
-            throw new DomainException($"A {Status} Occurrence is already closed.");
-        }
+        return Result<Unit>.Success(new Unit());
     }
 }

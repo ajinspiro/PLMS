@@ -1,12 +1,12 @@
 namespace PLMS.Domain.Common;
 
-public abstract class Entity
+public abstract class Entity<TKey> where TKey : notnull
 {
     private readonly List<IDomainEvent> _domainEvents = [];
 
-    protected Entity(Guid id) => Id = Guard.NotEmpty(id, nameof(id));
+    protected Entity(TKey id) => Id = id;
 
-    public Guid Id { get; }
+    public TKey Id { get; }
 
     public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents;
 

@@ -9,13 +9,13 @@ public enum InvitationStatus
     Revoked,
 }
 
-public sealed class Invitation : Entity
+public sealed class Invitation : Entity<InvitationId>
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
 
     private Invitation(
-        Guid id,
-        Guid createdByAdministratorId,
+        InvitationId id,
+        UserId createdByAdministratorId,
         string email,
         string tokenHash,
         DateTimeOffset createdAt) : base(id)
@@ -27,7 +27,7 @@ public sealed class Invitation : Entity
         ExpiresAt = createdAt + Lifetime;
     }
 
-    public Guid CreatedByAdministratorId { get; }
+    public UserId CreatedByAdministratorId { get; }
 
     public string Email { get; }
 
@@ -41,57 +41,86 @@ public sealed class Invitation : Entity
 
     public DateTimeOffset? ConsumedAt { get; private set; }
 
-    public Guid? ConsumedByUserId { get; private set; }
+    public UserId? ConsumedByUserId { get; private set; }
 
-    public static Invitation Create(
-        Guid administratorId,
-        string email,
-        string tokenHash,
-        DateTimeOffset now) =>
-        new(
-            Guid.CreateVersion7(),
-            Guard.NotEmpty(administratorId, nameof(administratorId)),
-            Guard.NotBlank(email, nameof(email)),
-            Guard.NotBlank(tokenHash, nameof(tokenHash)),
-            now);
+    public static Result<Invitation> Create(
+        UserId administratorId,
+        string? email,
+        string? tokenHash,
+        DateTimeOffset now)
+    {
+        if (!Guard.IsValid(administratorId))
+        {
+            return Result<Invitation>.Failure(Guard.EmptyKey(nameof(administratorId)));
+        }
+
+        if (!Guard.TryNotBlank(email, out var normalizedEmail))
+        {
+            return Result<Invitation>.Failure(Guard.Blank(nameof(email)));
+        }
+
+        if (!Guard.TryNotBlank(tokenHash, out var normalizedTokenHash))
+        {
+            return Result<Invitation>.Failure(Guard.Blank(nameof(tokenHash)));
+        }
+
+        return Result<Invitation>.Success(new Invitation(
+            InvitationId.New(),
+            administratorId,
+            normalizedEmail,
+            normalizedTokenHash,
+            now));
+    }
 
     public bool IsExpired(DateTimeOffset now) => now >= ExpiresAt;
 
     /// <summary>Revocation applies only to unused invitations.</summary>
-    public void Revoke()
+    public Result<Unit> Revoke()
     {
         if (Status != InvitationStatus.Pending)
         {
-            throw new DomainException("Only an unused invitation can be revoked.");
+            return Result<Unit>.Failure(
+                Guard.Rule("invitation.not_pending", "Only an unused invitation can be revoked."));
         }
 
         Status = InvitationStatus.Revoked;
+        return Result<Unit>.Success(new Unit());
     }
 
-    public void Accept(string token, string authenticatedEmail, Guid userId, DateTimeOffset now)
+    public Result<Unit> Accept(string? token, string? authenticatedEmail, UserId userId, DateTimeOffset now)
     {
         if (Status != InvitationStatus.Pending)
         {
-            throw new DomainException("The invitation was already used or revoked.");
+            return Result<Unit>.Failure(
+                Guard.Rule("invitation.not_pending", "The invitation was already used or revoked."));
         }
 
         if (IsExpired(now))
         {
-            throw new DomainException("The invitation has expired.");
+            return Result<Unit>.Failure(Guard.Rule("invitation.expired", "The invitation has expired."));
         }
 
-        if (!SecureToken.Matches(Guard.NotBlank(token, nameof(token)), TokenHash))
+        if (!Guard.TryNotBlank(token, out var normalizedToken)
+            || !SecureToken.Matches(normalizedToken, TokenHash))
         {
-            throw new DomainException("The invitation token is not valid.");
+            return Result<Unit>.Failure(Guard.Rule("invitation.invalid_token", "The invitation token is not valid."));
         }
 
-        if (!string.Equals(Email, authenticatedEmail?.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(authenticatedEmail)
+            || !string.Equals(Email, authenticatedEmail.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            throw new DomainException("The authenticated email does not match the invitation.");
+            return Result<Unit>.Failure(
+                Guard.Rule("invitation.email_mismatch", "The authenticated email does not match the invitation."));
+        }
+
+        if (!Guard.IsValid(userId))
+        {
+            return Result<Unit>.Failure(Guard.EmptyKey(nameof(userId)));
         }
 
         Status = InvitationStatus.Consumed;
         ConsumedAt = now;
-        ConsumedByUserId = Guard.NotEmpty(userId, nameof(userId));
+        ConsumedByUserId = userId;
+        return Result<Unit>.Success(new Unit());
     }
 }

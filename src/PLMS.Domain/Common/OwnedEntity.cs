@@ -1,10 +1,11 @@
+using PLMS.Domain.Identity;
+
 namespace PLMS.Domain.Common;
 
 /// <summary>A domain object that belongs to exactly one ApplicationUser.</summary>
-public abstract class OwnedEntity : Entity
+public abstract class OwnedEntity<TKey> : Entity<TKey> where TKey : notnull
 {
-    protected OwnedEntity(Guid id, Guid ownerId) : base(id) =>
-        OwnerId = Guard.NotEmpty(ownerId, nameof(ownerId));
+    protected OwnedEntity(TKey id, UserId ownerId) : base(id) => OwnerId = ownerId;
 
-    public Guid OwnerId { get; }
+    public UserId OwnerId { get; }
 }

@@ -2,26 +2,27 @@ namespace PLMS.Domain.Common;
 
 internal static class Guard
 {
-    public static string NotBlank(string? value, string name) =>
-        string.IsNullOrWhiteSpace(value)
-            ? throw new DomainException($"{name} must not be blank.")
-            : value.Trim();
-
-    public static Guid NotEmpty(Guid value, string name) =>
-        value == Guid.Empty
-            ? throw new DomainException($"{name} must not be empty.")
-            : value;
-
-    public static decimal Positive(decimal value, string name) =>
-        value > 0
-            ? value
-            : throw new DomainException($"{name} must be greater than zero.");
-
-    public static void SameOwner(Guid ownerId, Guid otherOwnerId, string what)
+    public static bool TryNotBlank(string? value, out string trimmed)
     {
-        if (ownerId != otherOwnerId)
-        {
-            throw new DomainException($"{what} belongs to a different user.");
-        }
+        trimmed = value?.Trim() ?? string.Empty;
+        return trimmed.Length > 0;
     }
+
+    public static DomainError Blank(string name) =>
+        new("validation.blank", $"{name} must not be blank.");
+
+    public static DomainError EmptyKey(string name) =>
+        new("validation.empty_key", $"{name} must not be empty.");
+
+    public static DomainError Positive(string name) =>
+        new("validation.not_positive", $"{name} must be greater than zero.");
+
+    public static DomainError OwnerMismatch(string what) =>
+        new("ownership.mismatch", $"{what} belongs to a different user.");
+
+    public static DomainError Rule(string code, string message) => new(code, message);
+
+    public static bool IsValid(UserId value) => value.Value != Guid.Empty;
+
+    public static bool SameOwner(UserId ownerId, UserId otherOwnerId) => ownerId == otherOwnerId;
 }

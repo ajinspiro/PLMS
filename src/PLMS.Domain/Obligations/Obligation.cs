@@ -21,15 +21,17 @@ public enum ObligationStatus
 /// A continuing responsibility. The Obligation owns the due-ness of its Occurrences.
 /// The Notifications that result are created by handlers of the domain events.
 /// </summary>
-public sealed class Obligation : OwnedEntity
+public sealed class Obligation : OwnedEntity<ObligationId>
 {
+    private sealed record NextSchedule(bool Finished, DateOnly? DueDate, decimal? UsageThreshold);
+
     private readonly List<ObligationOccurrence> _occurrences = [];
 
     private Obligation(
-        Guid id,
-        Guid ownerId,
+        ObligationId id,
+        UserId ownerId,
         string title,
-        Guid? assetId,
+        AssetId? assetId,
         ConditionCombination combination,
         Recurrence? recurrence,
         decimal? earlyWarningDistance,
@@ -46,7 +48,7 @@ public sealed class Obligation : OwnedEntity
     public string Title { get; }
 
     /// <summary>Optional. It never changes after creation.</summary>
-    public Guid? AssetId { get; }
+    public AssetId? AssetId { get; }
 
     /// <summary>How a time condition and a usage condition combine.</summary>
     public ConditionCombination Combination { get; }
@@ -65,9 +67,9 @@ public sealed class Obligation : OwnedEntity
 
     public IReadOnlyList<ObligationOccurrence> Occurrences => _occurrences;
 
-    public static Obligation Create(
-        Guid ownerId,
-        string title,
+    public static Result<Obligation> Create(
+        UserId ownerId,
+        string? title,
         Asset? asset,
         DateOnly? firstDueDate,
         decimal? firstUsageThreshold,
@@ -78,44 +80,69 @@ public sealed class Obligation : OwnedEntity
     {
         if (firstDueDate is null && firstUsageThreshold is null)
         {
-            throw new DomainException("An Obligation needs a due date, a usage threshold, or both.");
+            return Result<Obligation>.Failure(Guard.Rule(
+                "obligation.condition_missing",
+                "An Obligation needs a due date, a usage threshold, or both."));
+        }
+
+        if (!Guard.IsValid(ownerId))
+        {
+            return Result<Obligation>.Failure(Guard.EmptyKey(nameof(ownerId)));
         }
 
         if (asset is not null)
         {
-            Guard.SameOwner(ownerId, asset.OwnerId, "The Asset");
+            if (!Guard.SameOwner(ownerId, asset.OwnerId))
+            {
+                return Result<Obligation>.Failure(Guard.OwnerMismatch("The Asset"));
+            }
+
             if (asset.Status != AssetStatus.Active)
             {
-                throw new DomainException("The Asset is retired.");
+                return Result<Obligation>.Failure(Guard.Rule("asset.retired", "The Asset is retired."));
             }
         }
 
         if (firstUsageThreshold is not null && (asset is null || !asset.HasUsageMetric))
         {
-            throw new DomainException("A usage-based Obligation requires an Asset that has a usage metric.");
+            return Result<Obligation>.Failure(Guard.Rule(
+                "obligation.usage_asset_required",
+                "A usage-based Obligation requires an Asset that has a usage metric."));
         }
 
         if (recurrence is not null
             && ((recurrence.TimeInterval is not null) != (firstDueDate is not null)
                 || (recurrence.UsageInterval is not null) != (firstUsageThreshold is not null)))
         {
-            throw new DomainException("The recurrence must match the conditions of the first Occurrence.");
+            return Result<Obligation>.Failure(Guard.Rule(
+                "obligation.recurrence_mismatch",
+                "The recurrence must match the conditions of the first Occurrence."));
         }
 
         if (earlyWarningDistance is { } distance)
         {
             if (firstUsageThreshold is null)
             {
-                throw new DomainException("An early-warning distance requires a usage threshold.");
+                return Result<Obligation>.Failure(Guard.Rule(
+                    "obligation.warning_requires_usage",
+                    "An early-warning distance requires a usage threshold."));
             }
 
-            Guard.Positive(distance, nameof(earlyWarningDistance));
+            if (distance <= 0)
+            {
+                return Result<Obligation>.Failure(Guard.Positive(nameof(earlyWarningDistance)));
+            }
+        }
+
+        if (!Guard.TryNotBlank(title, out var normalizedTitle))
+        {
+            return Result<Obligation>.Failure(Guard.Blank(nameof(title)));
         }
 
         var obligation = new Obligation(
-            Guid.CreateVersion7(),
+            ObligationId.New(),
             ownerId,
-            Guard.NotBlank(title, nameof(title)),
+            normalizedTitle,
             asset?.Id,
             combination,
             recurrence,
@@ -123,121 +150,230 @@ public sealed class Obligation : OwnedEntity
             now);
 
         obligation._occurrences.Add(new ObligationOccurrence(
-            Guid.CreateVersion7(), ownerId, obligation.Id, firstDueDate, firstUsageThreshold, now));
+            ObligationOccurrenceId.New(), ownerId, obligation.Id, firstDueDate, firstUsageThreshold, now));
 
-        return obligation;
+        return Result<Obligation>.Success(obligation);
     }
 
     /// <summary>Evaluates open Occurrences when the user enters a UsageReading.</summary>
-    public void EvaluateReading(UsageReading reading, DateOnly today)
+    public Result<Unit> EvaluateReading(UsageReading? reading, DateOnly today)
     {
-        ArgumentNullException.ThrowIfNull(reading);
-        if (Status != ObligationStatus.Active || AssetId != reading.AssetId)
+        if (reading is null)
         {
-            return;
+            return Result<Unit>.Failure(Guard.Rule("reading.missing", "A UsageReading is required."));
         }
 
-        Evaluate(today, reading.Value, DueTrigger.UsageReading);
+        if (Status != ObligationStatus.Active || AssetId != reading.AssetId)
+        {
+            return Result<Unit>.Success(new Unit());
+        }
+
+        return Evaluate(today, reading.Value, DueTrigger.UsageReading);
     }
 
     /// <summary>Called by the scheduler. It evaluates time conditions with the last known reading.</summary>
-    public void EvaluateDate(DateOnly today, decimal? lastKnownReading)
+    public Result<Unit> EvaluateDate(DateOnly today, decimal? lastKnownReading)
     {
         if (Status != ObligationStatus.Active)
         {
-            return;
+            return Result<Unit>.Success(new Unit());
         }
 
-        Evaluate(today, lastKnownReading, DueTrigger.Schedule);
+        return Evaluate(today, lastKnownReading, DueTrigger.Schedule);
     }
 
-    public void CompleteOccurrence(Guid occurrenceId, DateOnly completedOn, decimal? reading, DateTimeOffset now)
+    public Result<Unit> CompleteOccurrence(ObligationOccurrenceId occurrenceId, DateOnly completedOn, decimal? reading, DateTimeOffset now)
     {
-        EnsureActive();
-        var occurrence = GetOccurrence(occurrenceId);
-        if (occurrence.UsageThreshold is not null && reading is null)
+        if (Status != ObligationStatus.Active)
         {
-            throw new DomainException("Completing a usage-based Occurrence requires a usage reading.");
+            return Result<Unit>.Failure(Guard.Rule("obligation.not_active", $"The Obligation is {Status}."));
         }
 
-        occurrence.Complete(completedOn, reading, now);
+        var occurrenceResult = GetOccurrence(occurrenceId);
+        if (occurrenceResult is DomainError occurrenceError)
+        {
+            return Result<Unit>.Failure(occurrenceError);
+        }
+
+        if (occurrenceResult is not ObligationOccurrence occurrence)
+        {
+            return Result<Unit>.Failure(Guard.Rule("obligation.occurrence_missing", "The Occurrence was not found."));
+        }
+        if (occurrence.UsageThreshold is not null && reading is null)
+        {
+            return Result<Unit>.Failure(Guard.Rule(
+                "occurrence.reading_required",
+                "Completing a usage-based Occurrence requires a usage reading."));
+        }
 
         var fromCompletion = Recurrence?.Anchor == AnchorMode.FromCompletion;
-        ScheduleNext(
+        var nextScheduleResult = PrepareNextSchedule(
             fromCompletion ? completedOn : occurrence.DueDate,
-            fromCompletion ? reading : occurrence.UsageThreshold,
-            now);
+            fromCompletion ? reading : occurrence.UsageThreshold);
+        if (nextScheduleResult is DomainError scheduleError)
+        {
+            return Result<Unit>.Failure(scheduleError);
+        }
+
+        if (nextScheduleResult is not NextSchedule nextSchedule)
+        {
+            return Result<Unit>.Failure(Guard.Rule("recurrence.invalid", "Could not calculate the next schedule."));
+        }
+
+        var completed = occurrence.Complete(completedOn, reading, now);
+        if (completed is DomainError completionError)
+        {
+            return Result<Unit>.Failure(completionError);
+        }
+
+        CommitNextSchedule(nextSchedule, now);
+        return Result<Unit>.Success(new Unit());
     }
 
     // Open (13.2 #5): a skipped Occurrence advances the schedule from its own due date and threshold.
-    public void SkipOccurrence(Guid occurrenceId, DateTimeOffset now)
+    public Result<Unit> SkipOccurrence(ObligationOccurrenceId occurrenceId, DateTimeOffset now)
     {
-        EnsureActive();
-        var occurrence = GetOccurrence(occurrenceId);
-        occurrence.Skip(now);
-        ScheduleNext(occurrence.DueDate, occurrence.UsageThreshold, now);
+        if (Status != ObligationStatus.Active)
+        {
+            return Result<Unit>.Failure(Guard.Rule("obligation.not_active", $"The Obligation is {Status}."));
+        }
+
+        var occurrenceResult = GetOccurrence(occurrenceId);
+        if (occurrenceResult is DomainError occurrenceError)
+        {
+            return Result<Unit>.Failure(occurrenceError);
+        }
+
+        if (occurrenceResult is not ObligationOccurrence occurrence)
+        {
+            return Result<Unit>.Failure(Guard.Rule("obligation.occurrence_missing", "The Occurrence was not found."));
+        }
+
+        var nextScheduleResult = PrepareNextSchedule(occurrence.DueDate, occurrence.UsageThreshold);
+        if (nextScheduleResult is DomainError scheduleError)
+        {
+            return Result<Unit>.Failure(scheduleError);
+        }
+
+        if (nextScheduleResult is not NextSchedule nextSchedule)
+        {
+            return Result<Unit>.Failure(Guard.Rule("recurrence.invalid", "Could not calculate the next schedule."));
+        }
+
+        var skipped = occurrence.Skip(now);
+        if (skipped is DomainError skipError)
+        {
+            return Result<Unit>.Failure(skipError);
+        }
+
+        CommitNextSchedule(nextSchedule, now);
+        return Result<Unit>.Success(new Unit());
     }
 
     /// <summary>The user overrides the calculated due date of a scheduled Occurrence.</summary>
-    public void RescheduleOccurrence(Guid occurrenceId, DateOnly newDueDate)
+    public Result<Unit> RescheduleOccurrence(ObligationOccurrenceId occurrenceId, DateOnly newDueDate)
     {
-        EnsureActive();
-        GetOccurrence(occurrenceId).Reschedule(newDueDate);
+        if (Status != ObligationStatus.Active)
+        {
+            return Result<Unit>.Failure(Guard.Rule("obligation.not_active", $"The Obligation is {Status}."));
+        }
+
+        var occurrenceResult = GetOccurrence(occurrenceId);
+        if (occurrenceResult is ObligationOccurrence occurrence)
+        {
+            return occurrence.Reschedule(newDueDate);
+        }
+
+        return occurrenceResult is DomainError error
+            ? Result<Unit>.Failure(error)
+            : Result<Unit>.Failure(Guard.Rule("obligation.occurrence_missing", "The Occurrence was not found."));
     }
 
-    public void MarkOccurrenceOverdue(Guid occurrenceId)
+    public Result<Unit> MarkOccurrenceOverdue(ObligationOccurrenceId occurrenceId)
     {
-        EnsureActive();
-        GetOccurrence(occurrenceId).MarkOverdue();
+        if (Status != ObligationStatus.Active)
+        {
+            return Result<Unit>.Failure(Guard.Rule("obligation.not_active", $"The Obligation is {Status}."));
+        }
+
+        var occurrenceResult = GetOccurrence(occurrenceId);
+        if (occurrenceResult is ObligationOccurrence occurrence)
+        {
+            return occurrence.MarkOverdue();
+        }
+
+        return occurrenceResult is DomainError error
+            ? Result<Unit>.Failure(error)
+            : Result<Unit>.Failure(Guard.Rule("obligation.occurrence_missing", "The Occurrence was not found."));
     }
 
     // Open (13.2 #4): the effect of a pause on open Occurrences is not decided.
-    public void Pause()
+    public Result<Unit> Pause()
     {
-        EnsureActive();
+        if (Status != ObligationStatus.Active)
+        {
+            return Result<Unit>.Failure(Guard.Rule("obligation.not_active", $"The Obligation is {Status}."));
+        }
+
         Status = ObligationStatus.Paused;
+        return Result<Unit>.Success(new Unit());
     }
 
-    public void Resume()
+    public Result<Unit> Resume()
     {
         if (Status != ObligationStatus.Paused)
         {
-            throw new DomainException("Only a paused Obligation can be resumed.");
+            return Result<Unit>.Failure(
+                Guard.Rule("obligation.invalid_transition", "Only a paused Obligation can be resumed."));
         }
 
         Status = ObligationStatus.Active;
+        return Result<Unit>.Success(new Unit());
     }
 
-    public void Cancel(DateTimeOffset now)
+    public Result<Unit> Cancel(DateTimeOffset now)
     {
         if (Status is not (ObligationStatus.Active or ObligationStatus.Paused))
         {
-            throw new DomainException($"A {Status} Obligation cannot be cancelled.");
+            return Result<Unit>.Failure(
+                Guard.Rule("obligation.invalid_transition", $"A {Status} Obligation cannot be cancelled."));
         }
 
         Status = ObligationStatus.Cancelled;
-        DiscardOpenOccurrences(now);
+        var discardResult = DiscardOpenOccurrences(now);
+        if (discardResult is DomainError error)
+        {
+            return Result<Unit>.Failure(error);
+        }
+
         Raise(new ObligationCancelled(OwnerId, Id, now));
+        return Result<Unit>.Success(new Unit());
     }
 
     /// <summary>
     /// Stops the Obligation and discards its open Occurrences. The ObligationStopped event
     /// tells handlers to cancel its pending Notifications. An ended Obligation is not changed.
     /// </summary>
-    public void Stop(StopReason reason, DateTimeOffset now)
+    public Result<Unit> Stop(StopReason reason, DateTimeOffset now)
     {
         if (Status is not (ObligationStatus.Active or ObligationStatus.Paused))
         {
-            return;
+            return Result<Unit>.Success(new Unit());
         }
 
         Status = ObligationStatus.Stopped;
         StopReason = reason;
-        DiscardOpenOccurrences(now);
+        var discardResult = DiscardOpenOccurrences(now);
+        if (discardResult is DomainError error)
+        {
+            return Result<Unit>.Failure(error);
+        }
+
         Raise(new ObligationStopped(OwnerId, Id, reason, now));
+        return Result<Unit>.Success(new Unit());
     }
 
-    private void Evaluate(DateOnly today, decimal? reading, DueTrigger trigger)
+    private Result<Unit> Evaluate(DateOnly today, decimal? reading, DueTrigger trigger)
     {
         foreach (var occurrence in _occurrences.Where(o => o.Status == OccurrenceStatus.Scheduled))
         {
@@ -256,7 +392,12 @@ public sealed class Obligation : OwnedEntity
 
             if (isDue)
             {
-                occurrence.MarkDue();
+                var markDueResult = occurrence.MarkDue();
+                if (markDueResult is DomainError error)
+                {
+                    return Result<Unit>.Failure(error);
+                }
+
                 Raise(new OccurrenceBecameDue(OwnerId, Id, occurrence.Id, trigger, reading));
                 continue;
             }
@@ -274,45 +415,85 @@ public sealed class Obligation : OwnedEntity
                 Raise(new OccurrenceComingUp(OwnerId, Id, occurrence.Id, current, usageThreshold));
             }
         }
+
+        return Result<Unit>.Success(new Unit());
     }
 
-    private void ScheduleNext(DateOnly? dueBase, decimal? thresholdBase, DateTimeOffset now)
+    private Result<NextSchedule> PrepareNextSchedule(DateOnly? dueBase, decimal? thresholdBase)
     {
         if (Recurrence is null)
+        {
+            return Result<NextSchedule>.Success(new NextSchedule(true, null, null));
+        }
+
+        DateOnly? nextDue = null;
+        if (Recurrence.TimeInterval is { } timeInterval && dueBase is { } baseDate)
+        {
+            var nextDueResult = timeInterval.AddTo(baseDate);
+            if (nextDueResult is DomainError error)
+            {
+                return Result<NextSchedule>.Failure(error);
+            }
+
+            if (nextDueResult is DateOnly nextDate)
+            {
+                nextDue = nextDate;
+            }
+            else
+            {
+                return Result<NextSchedule>.Failure(Guard.Rule("interval.invalid", "Could not calculate the next due date."));
+            }
+        }
+
+        decimal? nextThreshold = null;
+        if (Recurrence.UsageInterval is { } usageInterval && thresholdBase is { } baseThreshold)
+        {
+            try
+            {
+                nextThreshold = baseThreshold + usageInterval;
+            }
+            catch (OverflowException)
+            {
+                return Result<NextSchedule>.Failure(
+                    Guard.Rule("obligation.threshold_out_of_range", "The next usage threshold is outside the supported range."));
+            }
+        }
+
+        return Result<NextSchedule>.Success(new NextSchedule(false, nextDue, nextThreshold));
+    }
+
+    private void CommitNextSchedule(NextSchedule nextSchedule, DateTimeOffset now)
+    {
+        if (nextSchedule.Finished)
         {
             Status = ObligationStatus.Finished;
             return;
         }
 
-        DateOnly? nextDue = Recurrence.TimeInterval is { } timeInterval && dueBase is { } baseDate
-            ? timeInterval.AddTo(baseDate)
-            : null;
-
-        decimal? nextThreshold = Recurrence.UsageInterval is { } usageInterval && thresholdBase is { } baseThreshold
-            ? baseThreshold + usageInterval
-            : null;
-
         _occurrences.Add(new ObligationOccurrence(
-            Guid.CreateVersion7(), OwnerId, Id, nextDue, nextThreshold, now));
+            ObligationOccurrenceId.New(), OwnerId, Id, nextSchedule.DueDate, nextSchedule.UsageThreshold, now));
     }
 
-    private void DiscardOpenOccurrences(DateTimeOffset now)
+    private Result<Unit> DiscardOpenOccurrences(DateTimeOffset now)
     {
         foreach (var occurrence in _occurrences.Where(o => o.IsOpen))
         {
-            occurrence.Cancel(now);
+            var cancelResult = occurrence.Cancel(now);
+            if (cancelResult is DomainError error)
+            {
+                return Result<Unit>.Failure(error);
+            }
         }
+
+        return Result<Unit>.Success(new Unit());
     }
 
-    private void EnsureActive()
+    private Result<ObligationOccurrence> GetOccurrence(ObligationOccurrenceId occurrenceId)
     {
-        if (Status != ObligationStatus.Active)
-        {
-            throw new DomainException($"The Obligation is {Status}.");
-        }
+        var occurrence = _occurrences.SingleOrDefault(o => o.Id == occurrenceId);
+        return occurrence is null
+            ? Result<ObligationOccurrence>.Failure(
+                Guard.Rule("obligation.occurrence_missing", "The Occurrence does not belong to this Obligation."))
+            : Result<ObligationOccurrence>.Success(occurrence);
     }
-
-    private ObligationOccurrence GetOccurrence(Guid occurrenceId) =>
-        _occurrences.SingleOrDefault(o => o.Id == occurrenceId)
-        ?? throw new DomainException("The Occurrence does not belong to this Obligation.");
 }

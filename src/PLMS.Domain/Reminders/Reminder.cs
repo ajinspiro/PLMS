@@ -3,16 +3,19 @@ using PLMS.Domain.Notifications;
 
 namespace PLMS.Domain.Reminders;
 
-public enum ReminderTargetKind
-{
-    Obligation,
-    Quest,
-    Task,
-    Asset,
-}
+public sealed record ObligationReminderTarget(ObligationId Id);
 
-/// <summary>Open (10.4, 13.4 #1, #2): the supported kinds and the cardinality are not final.</summary>
-public sealed record ReminderTarget(ReminderTargetKind Kind, Guid Id);
+public sealed record QuestReminderTarget(QuestId Id);
+
+public sealed record TaskReminderTarget(TaskItemId Id);
+
+public sealed record AssetReminderTarget(AssetId Id);
+
+public union ReminderTarget(
+    ObligationReminderTarget,
+    QuestReminderTarget,
+    TaskReminderTarget,
+    AssetReminderTarget);
 
 public enum ReminderStatus
 {
@@ -20,17 +23,17 @@ public enum ReminderStatus
     Stopped,
 }
 
-public sealed record ReminderStopped(Guid OwnerId, Guid ReminderId, DateTimeOffset StoppedAt) : IDomainEvent;
+public sealed record ReminderStopped(UserId OwnerId, ReminderId ReminderId, DateTimeOffset StoppedAt) : IDomainEvent;
 
 /// <summary>
 /// A schedule for Notifications. It can exist alone or be associated with another object.
 /// A Reminder does not hold a pause or reset state.
 /// </summary>
-public sealed class Reminder : OwnedEntity
+public sealed class Reminder : OwnedEntity<ReminderId>
 {
     private Reminder(
-        Guid id,
-        Guid ownerId,
+        ReminderId id,
+        UserId ownerId,
         string text,
         ReminderTrigger trigger,
         ReminderTarget? target,
@@ -56,64 +59,116 @@ public sealed class Reminder : OwnedEntity
     /// <summary>The scheduled instants up to this time already became Notifications.</summary>
     public DateTimeOffset GeneratedUpTo { get; private set; }
 
-    public static Reminder Create(
-        Guid ownerId,
-        string text,
-        ReminderTrigger trigger,
+    public static Result<Reminder> Create(
+        UserId ownerId,
+        string? text,
+        ReminderTrigger? trigger,
         ReminderTarget? target,
         DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(trigger);
-        if (trigger is OccurrenceRelativeTrigger && target?.Kind != ReminderTargetKind.Obligation)
+        if (!Guard.IsValid(ownerId))
         {
-            throw new DomainException("An Occurrence-relative Reminder must be associated with an Obligation.");
+            return Result<Reminder>.Failure(Guard.EmptyKey(nameof(ownerId)));
         }
 
-        return new Reminder(Guid.CreateVersion7(), ownerId, Guard.NotBlank(text, nameof(text)), trigger, target, now);
+        if (trigger is null)
+        {
+            return Result<Reminder>.Failure(Guard.Rule("reminder.trigger_missing", "A Reminder trigger is required."));
+        }
+
+        if (trigger is OccurrenceRelativeTrigger && target is not ObligationReminderTarget)
+        {
+            return Result<Reminder>.Failure(Guard.Rule(
+                "reminder.obligation_target_required",
+                "An Occurrence-relative Reminder must be associated with an Obligation."));
+        }
+
+        if (!Guard.TryNotBlank(text, out var normalizedText))
+        {
+            return Result<Reminder>.Failure(Guard.Blank(nameof(text)));
+        }
+
+        return Result<Reminder>.Success(
+            new Reminder(ReminderId.New(), ownerId, normalizedText, trigger, target, now));
     }
 
     /// <summary>
     /// Creates a Notification for every scheduled instant since the last call. After downtime
     /// this returns every missed Notification, each with its original scheduled time.
     /// </summary>
-    public IReadOnlyList<Notification> GenerateDueNotifications(DateTimeOffset now)
+    public Result<IReadOnlyList<Notification>> GenerateDueNotifications(DateTimeOffset now)
     {
         if (Status != ReminderStatus.Active || Trigger is not TimeTrigger trigger)
         {
-            return [];
+            return Result<IReadOnlyList<Notification>>.Success([]);
         }
 
-        var notifications = trigger
-            .InstantsBetween(GeneratedUpTo, now)
-            .Select(instant => Notification.Create(
+        var instantsResult = trigger.InstantsBetween(GeneratedUpTo, now);
+        if (instantsResult is DomainError instantsError)
+        {
+            return Result<IReadOnlyList<Notification>>.Failure(instantsError);
+        }
+
+        if (instantsResult is not IReadOnlyList<DateTimeOffset> instants)
+        {
+            return Result<IReadOnlyList<Notification>>.Failure(
+                Guard.Rule("reminder.invalid_schedule", "Could not calculate the scheduled instants."));
+        }
+
+        var notifications = new List<Notification>();
+        foreach (var instant in instants)
+        {
+            var result = Notification.Create(
                 OwnerId,
-                new NotificationSource(NotificationSourceKind.Reminder, Id),
+                new ReminderNotificationSource(Id),
                 Text,
                 instant,
-                $"reminder:{Id}:{instant.UtcTicks}"))
-            .ToList();
+                $"reminder:{Id}:{instant.UtcTicks}");
+            if (result is DomainError error)
+            {
+                return Result<IReadOnlyList<Notification>>.Failure(error);
+            }
+
+            if (result is Notification notification)
+            {
+                notifications.Add(notification);
+            }
+        }
 
         GeneratedUpTo = now;
-        return notifications;
+        return Result<IReadOnlyList<Notification>>.Success(notifications);
     }
 
     // Open (10.4): whether this applies to every Occurrence of the Obligation is not decided.
-    public Notification ScheduleForOccurrence(Guid occurrenceId, DateOnly dueDate)
+    public Result<Notification> ScheduleForOccurrence(ObligationOccurrenceId occurrenceId, DateOnly dueDate)
     {
         if (Status != ReminderStatus.Active)
         {
-            throw new DomainException("The Reminder is stopped.");
+            return Result<Notification>.Failure(Guard.Rule("reminder.stopped", "The Reminder is stopped."));
         }
 
         if (Trigger is not OccurrenceRelativeTrigger trigger)
         {
-            throw new DomainException("Only an Occurrence-relative Reminder can schedule for an Occurrence.");
+            return Result<Notification>.Failure(Guard.Rule(
+                "reminder.occurrence_trigger_required",
+                "Only an Occurrence-relative Reminder can schedule for an Occurrence."));
         }
 
-        var instant = trigger.InstantFor(dueDate);
+        var instantResult = trigger.InstantFor(dueDate);
+        if (instantResult is DomainError error)
+        {
+            return Result<Notification>.Failure(error);
+        }
+
+        if (instantResult is not DateTimeOffset instant)
+        {
+            return Result<Notification>.Failure(
+                Guard.Rule("reminder.invalid_instant", "Could not calculate the scheduled instant."));
+        }
+
         return Notification.Create(
             OwnerId,
-            new NotificationSource(NotificationSourceKind.Reminder, Id),
+            new ReminderNotificationSource(Id),
             Text,
             instant,
             $"reminder:{Id}:occurrence:{occurrenceId}:{instant.UtcTicks}");

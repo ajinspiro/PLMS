@@ -3,9 +3,9 @@ using PLMS.Domain.Common;
 namespace PLMS.Domain.Assets;
 
 /// <summary>A timestamped observation of an Asset's usage metric. It is not a maintenance event.</summary>
-public sealed class UsageReading : OwnedEntity
+public sealed class UsageReading : OwnedEntity<UsageReadingId>
 {
-    internal UsageReading(Guid id, Guid ownerId, Guid assetId, decimal value, DateTimeOffset recordedAt)
+    internal UsageReading(UsageReadingId id, UserId ownerId, AssetId assetId, decimal value, DateTimeOffset recordedAt)
         : base(id, ownerId)
     {
         AssetId = assetId;
@@ -13,7 +13,7 @@ public sealed class UsageReading : OwnedEntity
         RecordedAt = recordedAt;
     }
 
-    public Guid AssetId { get; }
+    public AssetId AssetId { get; }
 
     public decimal Value { get; }
 

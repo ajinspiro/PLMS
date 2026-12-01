@@ -1,4 +1,5 @@
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Assets;
 
@@ -8,9 +9,9 @@ public enum AssetStatus
     Retired,
 }
 
-public sealed class Asset : OwnedEntity
+public sealed class Asset : OwnedEntity<AssetId>
 {
-    private Asset(Guid id, Guid ownerId, string name, UsageMetric? usageMetric, DateTimeOffset createdAt)
+    private Asset(AssetId id, UserId ownerId, string name, UsageMetric? usageMetric, DateTimeOffset createdAt)
         : base(id, ownerId)
     {
         Name = name;
@@ -31,37 +32,52 @@ public sealed class Asset : OwnedEntity
 
     public bool HasUsageMetric => UsageMetric is not null;
 
-    public static Asset Create(Guid ownerId, string name, UsageMetric? usageMetric, DateTimeOffset now) =>
-        new(Guid.CreateVersion7(), ownerId, Guard.NotBlank(name, nameof(name)), usageMetric, now);
+    public static Result<Asset> Create(UserId ownerId, string? name, UsageMetric? usageMetric, DateTimeOffset now)
+    {
+        if (!Guard.IsValid(ownerId))
+        {
+            return Result<Asset>.Failure(Guard.EmptyKey(nameof(ownerId)));
+        }
+
+        if (!Guard.TryNotBlank(name, out var normalizedName))
+        {
+            return Result<Asset>.Failure(Guard.Blank(nameof(name)));
+        }
+
+        return Result<Asset>.Success(new Asset(AssetId.New(), ownerId, normalizedName, usageMetric, now));
+    }
 
     /// <summary>
     /// Retirement is final. The AssetRetired event tells handlers to stop the Obligations
     /// and Reminders that reference this Asset.
     /// </summary>
-    public void Retire(DateTimeOffset now)
+    public Result<Unit> Retire(DateTimeOffset now)
     {
         if (Status == AssetStatus.Retired)
         {
-            throw new DomainException("The Asset is already retired.");
+            return Result<Unit>.Failure(Guard.Rule("asset.already_retired", "The Asset is already retired."));
         }
 
         Status = AssetStatus.Retired;
         RetiredAt = now;
         Raise(new AssetRetired(OwnerId, Id, now));
+        return Result<Unit>.Success(new Unit());
     }
 
-    public UsageReading RecordReading(decimal value, DateTimeOffset recordedAt)
+    public Result<UsageReading> RecordReading(decimal value, DateTimeOffset recordedAt)
     {
         if (Status == AssetStatus.Retired)
         {
-            throw new DomainException("A retired Asset does not accept UsageReadings.");
+            return Result<UsageReading>.Failure(
+                Guard.Rule("asset.retired", "A retired Asset does not accept UsageReadings."));
         }
 
         if (!HasUsageMetric)
         {
-            throw new DomainException("The Asset has no usage metric.");
+            return Result<UsageReading>.Failure(
+                Guard.Rule("asset.usage_metric_missing", "The Asset has no usage metric."));
         }
 
-        return new UsageReading(Guid.CreateVersion7(), OwnerId, Id, value, recordedAt);
+        return Result<UsageReading>.Success(new UsageReading(UsageReadingId.New(), OwnerId, Id, value, recordedAt));
     }
 }

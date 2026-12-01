@@ -11,11 +11,11 @@ public enum QuestStatus
     Completed,
 }
 
-public sealed class Quest : OwnedEntity
+public sealed class Quest : OwnedEntity<QuestId>
 {
-    private readonly HashSet<Guid> _relatedQuestIds = [];
+    private readonly HashSet<QuestId> _relatedQuestIds = [];
 
-    private Quest(Guid id, Guid ownerId, string title, string? description, DateOnly? deadline, DateTimeOffset createdAt)
+    private Quest(QuestId id, UserId ownerId, string title, string? description, DateOnly? deadline, DateTimeOffset createdAt)
         : base(id, ownerId)
     {
         Title = title;
@@ -35,76 +35,110 @@ public sealed class Quest : OwnedEntity
     public DateTimeOffset CreatedAt { get; }
 
     /// <summary>Related Quests are arbitrary links. A parent-child structure is not decided.</summary>
-    public IReadOnlyCollection<Guid> RelatedQuestIds => _relatedQuestIds;
+    public IReadOnlyCollection<QuestId> RelatedQuestIds => _relatedQuestIds;
 
-    public static Quest Create(
-        Guid ownerId,
-        string title,
+    public static Result<Quest> Create(
+        UserId ownerId,
+        string? title,
         string? description,
         DateOnly? deadline,
-        DateTimeOffset now) =>
-        new(Guid.CreateVersion7(), ownerId, Guard.NotBlank(title, nameof(title)), description, deadline, now);
+        DateTimeOffset now)
+    {
+        if (!Guard.IsValid(ownerId))
+        {
+            return Result<Quest>.Failure(Guard.EmptyKey(nameof(ownerId)));
+        }
+
+        if (!Guard.TryNotBlank(title, out var normalizedTitle))
+        {
+            return Result<Quest>.Failure(Guard.Blank(nameof(title)));
+        }
+
+        return Result<Quest>.Success(new Quest(QuestId.New(), ownerId, normalizedTitle, description, deadline, now));
+    }
 
     public void ChangeDeadline(DateOnly? deadline) => Deadline = deadline;
 
-    public void Pause()
+    public Result<Unit> Pause()
     {
         if (Status != QuestStatus.Active)
         {
-            throw new DomainException($"A {Status} Quest cannot be paused.");
+            return Result<Unit>.Failure(
+                Guard.Rule("quest.invalid_transition", $"A {Status} Quest cannot be paused."));
         }
 
         Status = QuestStatus.Paused;
+        return Result<Unit>.Success(new Unit());
     }
 
-    public void Resume()
+    public Result<Unit> Resume()
     {
         if (Status != QuestStatus.Paused)
         {
-            throw new DomainException("Only a paused Quest can be resumed.");
+            return Result<Unit>.Failure(
+                Guard.Rule("quest.invalid_transition", "Only a paused Quest can be resumed."));
         }
 
         Status = QuestStatus.Active;
+        return Result<Unit>.Success(new Unit());
     }
 
-    public void Abandon()
+    public Result<Unit> Abandon()
     {
         if (Status is not (QuestStatus.Active or QuestStatus.Paused))
         {
-            throw new DomainException($"A {Status} Quest cannot be abandoned.");
+            return Result<Unit>.Failure(
+                Guard.Rule("quest.invalid_transition", $"A {Status} Quest cannot be abandoned."));
         }
 
         Status = QuestStatus.Abandoned;
+        return Result<Unit>.Success(new Unit());
     }
 
     /// <summary>Completion is always an explicit user action. Task completion never completes a Quest.</summary>
-    public void Complete()
+    public Result<Unit> Complete()
     {
         if (Status != QuestStatus.Active)
         {
-            throw new DomainException($"A {Status} Quest cannot be completed.");
+            return Result<Unit>.Failure(
+                Guard.Rule("quest.invalid_transition", $"A {Status} Quest cannot be completed."));
         }
 
         Status = QuestStatus.Completed;
+        return Result<Unit>.Success(new Unit());
     }
 
-    public void LinkTo(Quest other)
+    public Result<Unit> LinkTo(Quest? other)
     {
-        ArgumentNullException.ThrowIfNull(other);
-        Guard.SameOwner(OwnerId, other.OwnerId, "The related Quest");
+        if (other is null)
+        {
+            return Result<Unit>.Failure(Guard.Rule("quest.missing_related", "A related Quest is required."));
+        }
+
+        if (!Guard.SameOwner(OwnerId, other.OwnerId))
+        {
+            return Result<Unit>.Failure(Guard.OwnerMismatch("The related Quest"));
+        }
+
         if (other.Id == Id)
         {
-            throw new DomainException("A Quest cannot be linked to itself.");
+            return Result<Unit>.Failure(Guard.Rule("quest.self_link", "A Quest cannot be linked to itself."));
         }
 
         _relatedQuestIds.Add(other.Id);
         other._relatedQuestIds.Add(Id);
+        return Result<Unit>.Success(new Unit());
     }
 
-    public void Unlink(Quest other)
+    public Result<Unit> Unlink(Quest? other)
     {
-        ArgumentNullException.ThrowIfNull(other);
+        if (other is null)
+        {
+            return Result<Unit>.Failure(Guard.Rule("quest.missing_related", "A related Quest is required."));
+        }
+
         _relatedQuestIds.Remove(other.Id);
         other._relatedQuestIds.Remove(Id);
+        return Result<Unit>.Success(new Unit());
     }
 }

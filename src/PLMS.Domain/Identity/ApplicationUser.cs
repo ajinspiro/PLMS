@@ -8,10 +8,10 @@ public enum UserStatus
     Disabled,
 }
 
-public sealed class ApplicationUser : Entity
+public sealed class ApplicationUser : Entity<UserId>
 {
     private ApplicationUser(
-        Guid id,
+        UserId id,
         ExternalIdentity identity,
         string email,
         bool isAdministrator,
@@ -35,19 +35,29 @@ public sealed class ApplicationUser : Entity
 
     public DateTimeOffset CreatedAt { get; }
 
-    public static ApplicationUser Register(
-        ExternalIdentity identity,
-        string email,
+    public static Result<ApplicationUser> Register(
+        ExternalIdentity? identity,
+        string? email,
         bool isAdministrator,
         DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(identity);
-        return new ApplicationUser(
-            Guid.CreateVersion7(),
+        if (identity is null)
+        {
+            return Result<ApplicationUser>.Failure(
+                Guard.Rule("identity.missing", "An external identity is required."));
+        }
+
+        if (!Guard.TryNotBlank(email, out var normalizedEmail))
+        {
+            return Result<ApplicationUser>.Failure(Guard.Blank(nameof(email)));
+        }
+
+        return Result<ApplicationUser>.Success(new ApplicationUser(
+            UserId.New(),
             identity,
-            Guard.NotBlank(email, nameof(email)),
+            normalizedEmail,
             isAdministrator,
-            now);
+            now));
     }
 
     public void Disable() => Status = UserStatus.Disabled;
@@ -55,19 +65,22 @@ public sealed class ApplicationUser : Entity
     public void Enable() => Status = UserStatus.Active;
 
     // The rule that one Telegram account links to one user needs a uniqueness check across users.
-    public void LinkTelegram(long telegramUserId)
+    public Result<Unit> LinkTelegram(long telegramUserId)
     {
         if (Status != UserStatus.Active)
         {
-            throw new DomainException("A disabled user cannot link a Telegram account.");
+            return Result<Unit>.Failure(
+                Guard.Rule("user.disabled", "A disabled user cannot link a Telegram account."));
         }
 
         if (TelegramUserId is not null)
         {
-            throw new DomainException("A Telegram account is already linked. Unlink it first.");
+            return Result<Unit>.Failure(
+                Guard.Rule("user.telegram_already_linked", "A Telegram account is already linked. Unlink it first."));
         }
 
         TelegramUserId = telegramUserId;
+        return Result<Unit>.Success(new Unit());
     }
 
     public void UnlinkTelegram() => TelegramUserId = null;
