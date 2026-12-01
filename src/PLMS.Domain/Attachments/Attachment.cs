@@ -1,6 +1,19 @@
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Attachments;
+
+public readonly record struct AttachmentId
+{
+    private AttachmentId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<AttachmentId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(AttachmentId), static id => new AttachmentId(id));
+
+    public static AttachmentId New() => new(Guid.CreateVersion7());
+}
 
 /// <summary>Metadata for a stored file. The storage mechanism is not decided, so the key is opaque.</summary>
 public sealed class Attachment : OwnedEntity<AttachmentId>

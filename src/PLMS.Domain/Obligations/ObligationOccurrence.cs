@@ -1,6 +1,19 @@
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Obligations;
+
+public readonly record struct ObligationOccurrenceId
+{
+    private ObligationOccurrenceId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<ObligationOccurrenceId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(ObligationOccurrenceId), static id => new ObligationOccurrenceId(id));
+
+    public static ObligationOccurrenceId New() => new(Guid.CreateVersion7());
+}
 
 // Open (spec 5.5, 13.2 #7): the full state machine is not final.
 public enum OccurrenceStatus

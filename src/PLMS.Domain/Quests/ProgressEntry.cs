@@ -1,7 +1,20 @@
 using PLMS.Domain.Attachments;
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Quests;
+
+public readonly record struct ProgressEntryId
+{
+    private ProgressEntryId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<ProgressEntryId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(ProgressEntryId), static id => new ProgressEntryId(id));
+
+    public static ProgressEntryId New() => new(Guid.CreateVersion7());
+}
 
 /// <summary>Learning, actions, discoveries, or reflections. It belongs to one Quest and has no link to a Task.</summary>
 public sealed class ProgressEntry : OwnedEntity<ProgressEntryId>

@@ -2,6 +2,18 @@ using PLMS.Domain.Common;
 
 namespace PLMS.Domain.Identity;
 
+public readonly record struct TelegramLinkRequestId
+{
+    private TelegramLinkRequestId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<TelegramLinkRequestId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(TelegramLinkRequestId), static id => new TelegramLinkRequestId(id));
+
+    public static TelegramLinkRequestId New() => new(Guid.CreateVersion7());
+}
+
 /// <summary>A pending Telegram identity waiting for an authenticated user to confirm the link.</summary>
 public sealed class TelegramLinkRequest : Entity<TelegramLinkRequestId>
 {

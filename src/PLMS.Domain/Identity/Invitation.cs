@@ -2,6 +2,18 @@ using PLMS.Domain.Common;
 
 namespace PLMS.Domain.Identity;
 
+public readonly record struct InvitationId
+{
+    private InvitationId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<InvitationId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(InvitationId), static id => new InvitationId(id));
+
+    public static InvitationId New() => new(Guid.CreateVersion7());
+}
+
 public enum InvitationStatus
 {
     Pending,

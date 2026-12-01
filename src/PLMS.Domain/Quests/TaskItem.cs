@@ -1,6 +1,19 @@
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Quests;
+
+public readonly record struct TaskItemId
+{
+    private TaskItemId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<TaskItemId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(TaskItemId), static id => new TaskItemId(id));
+
+    public static TaskItemId New() => new(Guid.CreateVersion7());
+}
 
 public enum TaskItemStatus
 {

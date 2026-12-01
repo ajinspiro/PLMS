@@ -1,3 +1,5 @@
+using PLMS.Domain.Identity;
+
 namespace PLMS.Domain.Common;
 
 internal static class Guard

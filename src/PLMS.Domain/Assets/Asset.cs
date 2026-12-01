@@ -3,6 +3,18 @@ using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Assets;
 
+public readonly record struct AssetId
+{
+    private AssetId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<AssetId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(AssetId), static id => new AssetId(id));
+
+    public static AssetId New() => new(Guid.CreateVersion7());
+}
+
 public enum AssetStatus
 {
     Active,

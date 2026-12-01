@@ -1,7 +1,23 @@
 using PLMS.Domain.Common;
+using PLMS.Domain.Assets;
+using PLMS.Domain.Identity;
 using PLMS.Domain.Notifications;
+using PLMS.Domain.Obligations;
+using PLMS.Domain.Quests;
 
 namespace PLMS.Domain.Reminders;
+
+public readonly record struct ReminderId
+{
+    private ReminderId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<ReminderId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(ReminderId), static id => new ReminderId(id));
+
+    public static ReminderId New() => new(Guid.CreateVersion7());
+}
 
 public sealed record ObligationReminderTarget(ObligationId Id);
 

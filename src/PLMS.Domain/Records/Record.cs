@@ -1,9 +1,25 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using PLMS.Domain.Assets;
 using PLMS.Domain.Attachments;
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
+using PLMS.Domain.Obligations;
+using PLMS.Domain.Quests;
 
 namespace PLMS.Domain.Records;
+
+public readonly record struct RecordId
+{
+    private RecordId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<RecordId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(RecordId), static id => new RecordId(id));
+
+    public static RecordId New() => new(Guid.CreateVersion7());
+}
 
 /// <summary>Optional context. A Record never depends on the state of a referenced entity.</summary>
 public sealed record RecordReferences(

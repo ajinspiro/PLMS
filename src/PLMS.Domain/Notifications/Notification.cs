@@ -1,6 +1,22 @@
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
+using PLMS.Domain.Obligations;
+using PLMS.Domain.Quests;
+using PLMS.Domain.Reminders;
 
 namespace PLMS.Domain.Notifications;
+
+public readonly record struct NotificationId
+{
+    private NotificationId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<NotificationId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(NotificationId), static id => new NotificationId(id));
+
+    public static NotificationId New() => new(Guid.CreateVersion7());
+}
 
 public enum NotificationStatus
 {

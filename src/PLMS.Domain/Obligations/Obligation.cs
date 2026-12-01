@@ -1,7 +1,20 @@
 using PLMS.Domain.Assets;
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Obligations;
+
+public readonly record struct ObligationId
+{
+    private ObligationId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<ObligationId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(ObligationId), static id => new ObligationId(id));
+
+    public static ObligationId New() => new(Guid.CreateVersion7());
+}
 
 public enum ObligationStatus
 {

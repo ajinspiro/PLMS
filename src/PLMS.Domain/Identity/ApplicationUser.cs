@@ -2,6 +2,18 @@ using PLMS.Domain.Common;
 
 namespace PLMS.Domain.Identity;
 
+public readonly record struct UserId
+{
+    private UserId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<UserId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(UserId), static id => new UserId(id));
+
+    public static UserId New() => new(Guid.CreateVersion7());
+}
+
 public enum UserStatus
 {
     Active,

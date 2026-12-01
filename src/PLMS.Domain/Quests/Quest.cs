@@ -1,6 +1,19 @@
 using PLMS.Domain.Common;
+using PLMS.Domain.Identity;
 
 namespace PLMS.Domain.Quests;
+
+public readonly record struct QuestId
+{
+    private QuestId(Guid value) => Value = value;
+
+    public Guid Value { get; }
+
+    public static Result<QuestId> Create(Guid value) =>
+        EntityKeyFactory.Create(value, nameof(QuestId), static id => new QuestId(id));
+
+    public static QuestId New() => new(Guid.CreateVersion7());
+}
 
 // Open (spec 7, 13.6 #3): the complete state set and transitions are not final.
 public enum QuestStatus
